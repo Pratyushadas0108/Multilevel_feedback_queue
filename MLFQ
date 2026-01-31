@@ -1,0 +1,238 @@
+#include <iostream>
+#include <vector>
+#include <queue>
+#include <algorithm>
+#include <iomanip>
+using namespace std;
+
+struct Process {
+    int pid;
+    int arrival, burst, remaining, start = -1, completion = 0;
+    int queue_level = 1;
+    int wait_in_q3 = 0, wait_in_q2 = 0;
+};
+
+struct GanttEntry {
+    int pid;
+    int start, end, queue;
+};
+
+//  Remove a process from all queues before re-adding it elsewhere
+void removeFromQueues(queue<int> &q1, queue<int> &q2, queue<int> &q3, int pidIndex) {
+    auto remove = [&](queue<int> &q) {
+        queue<int> temp;
+        while (!q.empty()) {
+            if (q.front() != pidIndex) temp.push(q.front());
+            q.pop();
+        }
+        swap(q, temp);
+    };
+    remove(q1);
+    remove(q2);
+    remove(q3);
+}
+
+//  Input processes
+void inputProcesses(vector<Process> &procs) {
+    int n;
+    cout << "Enter number of processes: ";
+    cin >> n;
+    procs.resize(n);
+    for (int i = 0; i < n; i++) {
+        procs[i].pid = i + 1;
+        cout << "Enter arrival and burst time for P" << i + 1 << ": ";
+        cin >> procs[i].arrival >> procs[i].burst;
+        procs[i].remaining = procs[i].burst;
+    }
+    sort(procs.begin(), procs.end(), [](auto &a, auto &b){ return a.arrival < b.arrival; });
+}
+
+//  Add new arrivals to Q1
+void addArrivalsToQ1(vector<Process> &procs, queue<int> &q1, int time) {
+    for (int i = 0; i < (int)procs.size(); i++) {
+        if (procs[i].arrival <= time && procs[i].remaining > 0 && procs[i].queue_level == 1) {
+            bool inQ = false;
+            queue<int> temp = q1;
+            while (!temp.empty()) {
+                if (temp.front() == i) inQ = true;
+                temp.pop();
+            }
+            if (!inQ) q1.push(i);
+        }
+    }
+}
+
+//  Aging logic (exclude currently executing process)
+void agingLogic(vector<Process> &procs, int exec_time, int time, queue<int> &q1, queue<int> &q2,
+                queue<int> &q3, int executed) {
+    for (int i = 0; i < (int)procs.size(); i++) {
+        if (i == executed || procs[i].remaining <= 0) continue;
+
+        if (procs[i].queue_level == 3) {
+            procs[i].wait_in_q3 += exec_time;
+            if (procs[i].wait_in_q3 >= 20) {
+                removeFromQueues(q1, q2, q3, i);
+                procs[i].queue_level = 2;
+                procs[i].wait_in_q3 = 0;
+                q2.push(i);
+                cout << "↑ P" << procs[i].pid << " aged UP from Q3 → Q2 at time " << time << "\n";
+            }
+        } 
+        else if (procs[i].queue_level == 2) {
+            procs[i].wait_in_q2 += exec_time;
+            if (procs[i].wait_in_q2 >= 30) {
+                removeFromQueues(q1, q2, q3, i);
+                procs[i].queue_level = 1;
+                procs[i].wait_in_q2 = 0;
+                q1.push(i);
+                cout << "↑ P" << procs[i].pid << " aged UP from Q2 → Q1 at time " << time << "\n";
+            }
+        }
+    }
+}
+
+//  Handle downward movement between queues
+void moveDownward(vector<Process> &procs, int executed, int exec_time, int time,
+                  queue<int> &q1, queue<int> &q2, queue<int> &q3) {
+    if (procs[executed].remaining > 0) {
+        if (procs[executed].queue_level == 1 && exec_time == 8) {
+            removeFromQueues(q1, q2, q3, executed);
+            procs[executed].queue_level = 2;
+            q2.push(executed);
+            cout << "↓ P" << procs[executed].pid << " moved Q1 → Q2 at time " << time << "\n";
+        } 
+        else if (procs[executed].queue_level == 2 && exec_time == 16) {
+            removeFromQueues(q1, q2, q3, executed);
+            procs[executed].queue_level = 3;
+            q3.push(executed);
+            cout << "↓ P" << procs[executed].pid << " moved Q2 → Q3 at time " << time << "\n";
+        }
+    } 
+    else {
+        procs[executed].completion = time;
+        cout << "✓ P" << procs[executed].pid << " finished at time " << time << "\n";
+    }
+}
+
+// Print queue states
+void printQueueStates(queue<int> q1, queue<int> q2, queue<int> q3, vector<Process> &procs, int time) {
+    cout << "\n=== Queue States at Time " << time << " ===\n";
+    auto printQ = [&](queue<int> q, string name) {
+        cout << name << ": [ ";
+        while (!q.empty()) { cout << "P" << procs[q.front()].pid << " "; q.pop(); }
+        cout << "]";
+    };
+    printQ(q1, "Q1"); cout << " ";
+    printQ(q2, "Q2"); cout << " ";
+    printQ(q3, "Q3"); cout << "\n";
+}
+
+//  Execute MLFQ
+void executeMLFQ(vector<Process> &procs, vector<GanttEntry> &chart) {
+    queue<int> q1, q2, q3;
+    int time = 0, finished = 0, n = procs.size();
+
+    while (finished < n) {
+        addArrivalsToQ1(procs, q1, time);
+        printQueueStates(q1, q2, q3, procs, time);
+
+        int executed = -1, tq = 0;
+        if (!q1.empty()) { 
+            executed = q1.front(); q1.pop(); tq = 8; 
+            cout << "\n🟢 CPU selects from Q1 (highest priority)\n";
+        } 
+        else if (!q2.empty()) { 
+            executed = q2.front(); q2.pop(); tq = 16; 
+            cout << "\n🟡 CPU selects from Q2 (medium priority)\n";
+        } 
+        else if (!q3.empty()) { 
+            executed = q3.front(); q3.pop(); tq = procs[executed].remaining; 
+            cout << "\n🔵 CPU selects from Q3 (lowest priority)\n";
+        } 
+        else { time++; continue; }
+
+        if (procs[executed].start == -1) procs[executed].start = time;
+
+        int exec_time = min(tq, procs[executed].remaining);
+        int start_time = time;
+        time += exec_time;
+        procs[executed].remaining -= exec_time;
+
+        cout << "---------------------------------------------\n";
+        cout << "Time " << setw(2) << start_time << "–" << setw(2) << time 
+             << " → P" << procs[executed].pid 
+             << " executing in Q" << procs[executed].queue_level << "\n";
+        cout << "---------------------------------------------\n";
+
+        chart.push_back({procs[executed].pid, start_time, time, procs[executed].queue_level});
+
+        agingLogic(procs, exec_time, time, q1, q2, q3, executed);
+
+        if (procs[executed].remaining <= 0)
+            finished++;
+        moveDownward(procs, executed, exec_time, time, q1, q2, q3);
+    }
+}
+
+//  Display final results & Gantt Chart
+void displayResults(vector<Process> &procs, vector<GanttEntry> &chart) {
+    cout << "\n=============================================\n";
+    cout << "               GANTT CHART\n";
+    cout << "=============================================\n\n";
+
+    cout << left << setw(6) << "PID" 
+         << setw(10) << "Queue" 
+         << setw(10) << "Start" 
+         << setw(10) << "End" << "\n";
+    cout << "---------------------------------------------\n";
+
+    for (auto &g : chart) {
+        cout << left << setw(6) << ("P" + to_string(g.pid))
+             << setw(10) << ("Q" + to_string(g.queue))
+             << setw(10) << g.start
+             << setw(10) << g.end << "\n";
+    }
+    cout << "---------------------------------------------\n\n";
+    cout << "Gantt Timeline \n";
+    cout << "---------------------------------------------\n";
+    for (auto &g : chart)
+        cout << "| P" << g.pid << "(Q" << g.queue << ") "
+             << g.start << "–" << g.end << " ";
+    cout << "|\n---------------------------------------------\n";
+
+    cout << "\n----------- PROCESS SUMMARY -----------\n";
+    cout << left << setw(8) << "PID" 
+         << setw(12) << "Completion" 
+         << setw(12) << "TAT" 
+         << setw(12) << "WT" 
+         << setw(12) << "RT" << "\n";
+    cout << "---------------------------------------\n";
+
+    double total_wt = 0, total_tat = 0, total_rt = 0;
+    for (auto &p : procs) {
+        int tat = p.completion - p.arrival;
+        int wt = tat - p.burst;
+        int rt = p.start - p.arrival;
+        total_wt += wt; total_tat += tat; total_rt += rt;
+        cout << left << setw(8) << ("P" + to_string(p.pid))
+             << setw(12) << p.completion
+             << setw(12) << tat
+             << setw(12) << wt
+             << setw(12) << rt << "\n";
+    }
+
+    cout << "---------------------------------------\n";
+    cout << "Average TAT: " << total_tat / procs.size()
+         << " | Average WT: " << total_wt / procs.size()
+         << " | Average RT: " << total_rt / procs.size() << "\n";
+    cout << "=============================================\n";
+}
+
+int main() {
+    vector<Process> procs;
+    vector<GanttEntry> chart;
+    inputProcesses(procs);
+    executeMLFQ(procs, chart);
+    displayResults(procs, chart);
+    return 0;
+}
